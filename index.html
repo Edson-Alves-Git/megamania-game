@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MEGA MANIA - O Macaco Atirador</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+  }
+  #gameWrapper {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  #gameCanvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border: 3px solid #ff6600;
+    box-shadow: 0 0 30px #ff6600, 0 0 60px #ff330088;
+  }
+  #ui {
+    width: 480px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    background: #111;
+    border: 2px solid #ff6600;
+    border-top: none;
+  }
+  .ui-text {
+    color: #ffcc00;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    text-shadow: 0 0 8px #ffcc00;
+  }
+  #energyBarContainer {
+    width: 160px;
+    height: 14px;
+    background: #222;
+    border: 2px solid #ff6600;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  #energyBar {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #ff2200, #ffcc00, #00ff88);
+    transition: width 0.1s;
+    border-radius: 1px;
+  }
+  #livesDisplay { color: #ff4444; font-size: 16px; text-shadow: 0 0 8px #ff4444; }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 480px;
+    height: 600px;
+    background: rgba(0,0,0,0.88);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+  }
+  #overlay h1 {
+    color: #ffcc00;
+    font-size: 36px;
+    text-shadow: 0 0 20px #ffcc00, 0 0 40px #ff6600;
+    letter-spacing: 4px;
+    animation: pulse 1.2s infinite alternate;
+  }
+  #overlay p { color: #fff; font-size: 14px; margin: 8px 0; text-align: center; }
+  #overlay .sub { color: #aaa; font-size: 11px; }
+  #startBtn {
+    margin-top: 24px;
+    padding: 12px 36px;
+    background: #ff6600;
+    color: #fff;
+    border: none;
+    font-size: 18px;
+    font-family: 'Courier New', monospace;
+    font-weight: bold;
+    cursor: pointer;
+    letter-spacing: 2px;
+    border-radius: 4px;
+    box-shadow: 0 0 16px #ff6600;
+    transition: all 0.2s;
+  }
+  #startBtn:hover { background: #ffcc00; color: #000; box-shadow: 0 0 24px #ffcc00; }
+  @keyframes pulse { from { text-shadow: 0 0 20px #ffcc00; } to { text-shadow: 0 0 40px #ff6600, 0 0 80px #ff6600; } }
+  #levelBanner {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    color: #00ffcc;
+    font-size: 28px;
+    font-weight: bold;
+    text-shadow: 0 0 20px #00ffcc;
+    pointer-events: none;
+    display: none;
+    z-index: 5;
+    letter-spacing: 3px;
+  }
+</style>
+</head>
+<body>
+<div id="gameWrapper">
+  <canvas id="gameCanvas" width="480" height="600"></canvas>
+  <div id="ui">
+    <span class="ui-text">SCORE: <span id="scoreDisplay">0</span></span>
+    <div id="energyBarContainer"><div id="energyBar"></div></div>
+    <span id="livesDisplay">❤️❤️❤️</span>
+  </div>
+  <div id="overlay">
+    <h1>MEGA MANIA</h1>
+    <p style="color:#ffcc00; font-size:18px; margin-top:8px;">🐒 O MACACO ATIRADOR 🐒</p>
+    <p style="margin-top:16px;">← → Mover &nbsp;|&nbsp; ESPAÇO Atirar</p>
+    <p class="sub">Destrua as ondas de inimigos antes que a energia acabe!</p>
+    <button id="startBtn" onclick="startGame()">▶ JOGAR</button>
+  </div>
+  <div id="levelBanner"></div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// ─── AUDIO ────────────────────────────────────────────────────────────────────
+const AC = new (window.AudioContext || window.webkitAudioContext)();
+
+function playShoot() {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.connect(g); g.connect(AC.destination);
+  o.type = 'square'; o.frequency.setValueAtTime(900, AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(400, AC.currentTime + 0.08);
+  g.gain.setValueAtTime(0.18, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.09);
+  o.start(); o.stop(AC.currentTime + 0.09);
+}
+
+function playExplosion() {
+  const buf = AC.createBuffer(1, AC.sampleRate * 0.25, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const s = AC.createBufferSource(), g = AC.createGain();
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 400;
+  s.buffer = buf; s.connect(f); f.connect(g); g.connect(AC.destination);
+  g.gain.setValueAtTime(0.5, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.25);
+  s.start(); s.stop(AC.currentTime + 0.25);
+}
+
+function playDie() {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.connect(g); g.connect(AC.destination);
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(300, AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(40, AC.currentTime + 0.4);
+  g.gain.setValueAtTime(0.3, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.4);
+  o.start(); o.stop(AC.currentTime + 0.4);
+}
+
+function playLevelUp() {
+  [523, 659, 784, 1047].forEach((f, i) => {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.connect(g); g.connect(AC.destination);
+    o.type = 'square'; o.frequency.value = f;
+    const t = AC.currentTime + i * 0.12;
+    g.gain.setValueAtTime(0.15, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    o.start(t); o.stop(t + 0.15);
+  });
+}
+
+// ─── PIXEL ART SPRITES ────────────────────────────────────────────────────────
+// Cada sprite: array de strings (paleta indexada), 8x8 pixels
+const PALETTE = {
+  K: '#000000', _: null,
+  W: '#ffffff', Y: '#ffcc00', O: '#ff8800', R: '#ff2200',
+  B: '#4488ff', L: '#2244cc', C: '#00ffcc', G: '#00cc44',
+  P: '#cc44ff', T: '#ff88cc', S: '#888888', D: '#cc8844',
+  N: '#ffddaa', F: '#ff6644', M: '#884400', E: '#44ff88',
+};
+
+function drawSprite(sprite, x, y, scale = 3) {
+  const rows = sprite.length, cols = sprite[0].length;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = sprite[r][c];
+      if (ch === '_') continue;
+      ctx.fillStyle = PALETTE[ch] || '#ff00ff';
+      ctx.fillRect(
+        Math.floor(x) + c * scale,
+        Math.floor(y) + r * scale,
+        scale, scale
+      );
+    }
+  }
+}
+
+// Macaco (jogador) — 10x10
+const MONKEY = [
+  '__NNNNN___',
+  '_NYYYYYN__',
+  '_NYMMMYN__',
+  'NNMM_MMN__',
+  'NYMM_MMYN_',
+  'NYYYYYYYYN',
+  '_NYYYYYN__',
+  '__NNYNN___',
+  '__N_Y_N___',
+  '_NN___NN__',
+];
+
+// Banana (projétil)
+const BANANA = [
+  '_Y_',
+  'YYO',
+  '_Y_',
+];
+
+// Gato (14x12)
+const CAT = [
+  '_WWW______WWW_',
+  'WWWWW____WWWWW',
+  'WWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWW',
+  'WWW_B_WW_B_WWW',
+  'WWWWWWWWWWWWWW',
+  'WWWWW_FF_WWWWW',
+  '_WWWWWWWWWWWW_',
+  '__WWWWWWWWWW__',
+  '___WW____WW___',
+  '__WW______WW__',
+  '_WWW______WWW_'
+];
+
+// Cachorro (14x12)
+const DOG = [
+  '__DD______DD__',
+  '_DDDD____DDDD_',
+  'DDDDDDDDDDDDDD',
+  'DDDDDDDDDDDDDD',
+  'DD_B_DDDD_B_DD',
+  'DDDDDDDDDDDDDD',
+  'DDDDFDDDDDDDDD',
+  'DDDDDDDDDDDDDD',
+  '_DDDDDDDDDDDD_',
+  '__DD______DD__',
+  '__DD______DD__',
+  '_DDD______DDD_'
+];
+
+// Pato (14x12)
+const DUCK = [
+  '____YYYYYY____',
+  '___YYYYYYYY___',
+  '__YYYYYYYYYY__',
+  '__YYY_B_YYY___',
+  '__YYYYYYYYY___',
+  'OOOOYYYYYYY___',
+  '_YYYYYYYYYY___',
+  '__YYYYYYYYYY__',
+  '____YYYYYY____',
+  '____YY__YY____',
+  '___OO____OO___',
+  '__OOO____OOO__'
+];
+
+// Coelho (14x12)
+const RABBIT = [
+  '__WW______WW__',
+  '__WW______WW__',
+  '__WW______WW__',
+  '_WWWW____WWWW_',
+  'WWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWW',
+  'WWW_B_WW_B_WWW',
+  'WWWWWWWWWWWWWW',
+  'WWWWW_FF_WWWWW',
+  '_WWWWWWWWWWWW_',
+  '__WWWWWWWWWW__',
+  '___WW____WW___'
+];
+
+// Galinha (14x12)
+const CHICKEN = [
+  '____RRRR______',
+  '____RRRR______',
+  '___YYYYYY_____',
+  '__YYYYYYYY____',
+  '__YYY_B_YYY___',
+  '_YYYYYYYYYY___',
+  'OYYYYYYYYYYYY_',
+  '_YYYYYYYFFYYY_',
+  '__YYYYYYYYYY__',
+  '___YY____YY___',
+  '__OO______OO__',
+  '_OOO______OOO_'
+];
+
+const ENEMY_TYPES = [
+  { sprite: CAT,     name: 'GATOS',    color: '#aaffff', score: 10 },
+  { sprite: DOG,     name: 'CACHORROS',color: '#ffddaa', score: 20 },
+  { sprite: DUCK,    name: 'PATOS',    color: '#ffff44', score: 30 },
+  { sprite: RABBIT,  name: 'COELHOS',  color: '#ffaaff', score: 40 },
+  { sprite: CHICKEN, name: 'GALINHAS', color: '#ff8844', score: 50 },
+];
+
+// Explosão partículas
+let particles = [];
+function spawnExplosion(x, y, color) {
+  for (let i = 0; i < 14; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1 + Math.random() * 3;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1, decay: 0.04 + Math.random() * 0.06,
+      color, size: 2 + Math.random() * 3,
+    });
+  }
+}
+
+// ─── GAME STATE ───────────────────────────────────────────────────────────────
+let player, bullets, enemyBullets, enemies, score, lives, energy, level;
+let gameRunning = false, gameOver = false, levelTransition = false;
+let keys = {};
+let shootCooldown = 0;
+let stars = [];
+let lastTime = 0;
+let waveSpeedX = 1;
+let invincibleTimer = 0;
+
+// Estrelas de fundo
+for (let i = 0; i < 60; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() < 0.3 ? 2 : 1, b: Math.random() });
+}
+
+function startGame() {
+  document.getElementById('overlay').style.display = 'none';
+  score = 0; lives = 3; energy = 100; level = 1;
+  player = { x: W / 2 - 15, y: H - 80, w: 30, h: 30, speed: 5 };
+  bullets = []; enemyBullets = []; enemies = []; particles = [];
+  shootCooldown = 0; gameOver = false; levelTransition = false;
+  invincibleTimer = 120;
+  lastTime = performance.now();
+  gameRunning = true;
+  updateUI();
+  spawnWave();
+  requestAnimationFrame(loop);
+}
+
+function spawnWave() {
+  const type = ENEMY_TYPES[(level - 1) % ENEMY_TYPES.length];
+  
+  // Nível 1: 1 inimigo. Níveis seguintes: 2, 4, 6... até 20.
+  const totalEnemies = level === 1 ? 1 : Math.min(20, (level - 1) * 2);
+  const maxCols = Math.min(5, totalEnemies); // máximo de 5 por linha
+  
+  const SPRITE_W = 14 * 3; // 42px
+  const SPRITE_H = 12 * 3; // 36px
+  const gapX = 16;
+  const gapY = 24;
+  const ew = SPRITE_W + gapX;
+  
+  let spawned = 0;
+  let r = 0;
+  
+  while (spawned < totalEnemies) {
+    const enemiesInRow = Math.min(maxCols, totalEnemies - spawned);
+    const startX = (W - (enemiesInRow * ew - gapX)) / 2;
+    for (let c = 0; c < enemiesInRow; c++) {
+      enemies.push({
+        x: startX + c * ew,
+        y: 20 + r * (SPRITE_H + gapY),
+        w: SPRITE_W, h: SPRITE_H,
+        type,
+        baseY: 20 + r * (SPRITE_H + gapY),
+        row: r, col: c,
+        alive: true,
+        shootTimer: Math.random() * 2000, // Tempo aleatório inicial
+      });
+      spawned++;
+    }
+    r++;
+  }
+  
+  waveSpeedX = (level % 2 === 0 ? -1 : 1) * (1.5 + level * 0.15);
+  invincibleTimer = 90;
+}
+
+function updateUI() {
+  document.getElementById('scoreDisplay').textContent = score;
+  const pct = Math.max(0, energy);
+  document.getElementById('energyBar').style.width = pct + '%';
+  const color = pct > 60 ? '#00ff88' : pct > 30 ? '#ffcc00' : '#ff2200';
+  document.getElementById('energyBar').style.background = color;
+  let h = '';
+  for (let i = 0; i < lives; i++) h += '❤️';
+  document.getElementById('livesDisplay').textContent = h || '💀';
+}
+
+// ─── INPUT ───────────────────────────────────────────────────────────────────
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Space' && gameRunning && !levelTransition && shootCooldown <= 0) {
+    if (AC.state === 'suspended') AC.resume();
+    shoot();
+  }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function shoot() {
+  bullets.push({ x: player.x + 12, y: player.y, w: 9, h: 9, speed: 10 });
+  playShoot();
+  shootCooldown = 14;
+}
+
+// ─── MAIN LOOP ────────────────────────────────────────────────────────────────
+let enemyTimer = 0;
+let enemyMoveX = 0, enemyMoveY = 0;
+let enemyDirX = 1;
+
+function loop(ts) {
+  if (!gameRunning) return;
+  const dt = Math.min(ts - lastTime, 50);
+  lastTime = ts;
+
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  if (levelTransition) return;
+
+  // Mover jogador
+  if (keys['ArrowLeft'] || keys['KeyA']) player.x -= player.speed;
+  if (keys['ArrowRight'] || keys['KeyD']) player.x += player.speed;
+  player.x = Math.max(0, Math.min(W - 30, player.x));
+
+  // Disparo auto-repeat
+  if (shootCooldown > 0) shootCooldown--;
+  if ((keys['Space']) && shootCooldown <= 0) shoot();
+
+  // Mover balas (jogador)
+  for (let b of bullets) b.y -= b.speed;
+  bullets = bullets.filter(b => b.y > -10);
+
+  // Mover balas (inimigos)
+  for (let b of enemyBullets) b.y += b.speed;
+  enemyBullets = enemyBullets.filter(b => b.y < H);
+
+  // Invencibilidade temporária
+  if (invincibleTimer > 0) invincibleTimer--;
+
+  // Energia diminui (~0.6% por segundo)
+  energy -= 0.004 * dt;
+  if (energy < 0) energy = 0;
+  if (energy <= 0) {
+    lives--;
+    energy = 100;
+    invincibleTimer = 90;
+    playDie();
+    if (lives <= 0) { endGame(); return; }
+    updateUI();
+  }
+
+  // Mover inimigos (Apenas Linear vai e volta, sem descida)
+  const aliveEnemies = enemies.filter(e => e.alive);
+
+  let hitEdge = false;
+  for (let e of aliveEnemies) {
+    e.x += waveSpeedX * (dt / 16);
+    if (e.x <= 0 || e.x + e.w >= W) {
+      hitEdge = true;
+    }
+    
+    // Controle de tiro do inimigo
+    e.shootTimer -= dt;
+    if (e.shootTimer <= 0) {
+      enemyBullets.push({
+        x: e.x + e.w / 2 - 2,
+        y: e.y + e.h,
+        w: 4, h: 12,
+        speed: 3 + level * 0.4
+      });
+      e.shootTimer = 2000; // Recarrega para 2 segundos
+    }
+  }
+
+  // Rebater nas paredes
+  if (hitEdge) {
+    waveSpeedX = -waveSpeedX;
+    // Empurrar de volta para dentro pra evitar ficar travado na parede
+    for (let e of aliveEnemies) {
+      e.x += waveSpeedX * (dt / 16);
+    }
+  }
+
+  // Colisão balas do jogador x inimigo
+  for (let b of bullets) {
+    for (let e of enemies) {
+      if (!e.alive) continue;
+      if (rectsOverlap(b.x, b.y, b.w, b.h, e.x, e.y, e.w, e.h)) {
+        e.alive = false;
+        b.y = -999;
+        score += e.type.score * level;
+        spawnExplosion(e.x + e.w/2, e.y + e.h/2, e.type.color);
+        playExplosion();
+        updateUI();
+      }
+    }
+  }
+
+  // Colisão jogador x inimigo ou bala inimiga (apenas se não invencível)
+  if (invincibleTimer <= 0) {
+    let hit = false;
+    
+    // Contato direto com inimigos
+    for (let e of aliveEnemies) {
+      if (rectsOverlap(player.x + 5, player.y + 5, player.w - 10, player.h - 10,
+                       e.x + 3, e.y + 3, e.w - 6, e.h - 6)) {
+        hit = true;
+        break;
+      }
+    }
+    
+    // Contato com bala do inimigo
+    if (!hit) {
+      for (let b of enemyBullets) {
+        if (rectsOverlap(player.x + 8, player.y + 8, player.w - 16, player.h - 16,
+                         b.x, b.y, b.w, b.h)) {
+          hit = true;
+          b.y = H + 100; // Some com a bala
+          break;
+        }
+      }
+    }
+
+    if (hit) {
+      lives--;
+      energy = 100;
+      invincibleTimer = 90;
+      spawnExplosion(player.x + 15, player.y + 15, '#ff4444');
+      playDie();
+      if (lives <= 0) { endGame(); return; }
+      updateUI();
+      player.x = W / 2 - 15;
+    }
+  }
+
+  // Todos os inimigos mortos → próximo nível
+  if (enemies.length > 0 && aliveEnemies.length === 0) {
+    energy = Math.min(100, energy + 40);
+    score += 100 * level;
+    level++;
+    levelTransition = true;
+    playLevelUp();
+    updateUI();
+    showLevelBanner();
+  }
+
+  // Partículas
+  for (let p of particles) {
+    p.x += p.vx; p.y += p.vy; p.life -= p.decay;
+  }
+  particles = particles.filter(p => p.life > 0);
+}
+
+function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+function showLevelBanner() {
+  const b = document.getElementById('levelBanner');
+  b.style.display = 'block';
+  const type = ENEMY_TYPES[(level - 1) % ENEMY_TYPES.length];
+  b.textContent = `NÍVEL ${level} — ${type.name}!`;
+  setTimeout(() => {
+    b.style.display = 'none';
+    enemies = []; bullets = []; enemyBullets = [];
+    levelTransition = false;
+    spawnWave();
+  }, 2000);
+}
+
+function endGame() {
+  gameRunning = false;
+  gameOver = true;
+  const ov = document.getElementById('overlay');
+  ov.innerHTML = `
+    <h1 style="color:#ff2200; text-shadow:0 0 20px #ff2200;">GAME OVER</h1>
+    <p style="margin-top:16px; font-size:20px; color:#ffcc00;">SCORE FINAL: ${score}</p>
+    <p style="color:#aaa; margin-top:8px;">Nível alcançado: ${level}</p>
+    <button id="startBtn" style="margin-top:24px; padding:12px 36px; background:#ff6600; color:#fff; border:none; font-size:18px; font-family:monospace; font-weight:bold; cursor:pointer; border-radius:4px; box-shadow:0 0 16px #ff6600;" onclick="startGame()">↺ TENTAR NOVAMENTE</button>
+  `;
+  ov.style.display = 'flex';
+}
+
+// ─── RENDER ───────────────────────────────────────────────────────────────────
+function render() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  // Estrelas
+  for (let s of stars) {
+    ctx.fillStyle = `rgba(255,255,255,${0.3 + s.b * 0.7})`;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+
+  // Grade scanline leve
+  ctx.fillStyle = 'rgba(0,255,100,0.03)';
+  for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 2);
+
+  // Inimigos
+  for (let e of enemies) {
+    if (!e.alive) continue;
+    drawSprite(e.type.sprite, e.x, e.y, 3);
+  }
+
+  // Jogador (pisca quando invencível)
+  if (!gameOver) {
+    if (invincibleTimer <= 0 || Math.floor(invincibleTimer / 6) % 2 === 0) {
+      drawSprite(MONKEY, player.x, player.y, 3);
+    }
+  }
+
+  // Balas (bananas) do jogador
+  for (let b of bullets) {
+    drawSprite(BANANA, b.x - 4, b.y, 3);
+  }
+
+  // Balas dos inimigos
+  ctx.fillStyle = '#ff2200';
+  for (let b of enemyBullets) {
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+  }
+
+  // Partículas
+  for (let p of particles) {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // Linha separadora inferior
+  ctx.fillStyle = '#ff6600';
+  ctx.fillRect(0, H - 62, W, 2);
+
+  // Nível atual
+  ctx.fillStyle = '#ffcc0088';
+  ctx.font = 'bold 11px Courier New';
+  ctx.textAlign = 'right';
+  ctx.fillText(`LV ${level}`, W - 8, H - 45);
+
+  // Nome do inimigo atual
+  const type = ENEMY_TYPES[(level - 1) % ENEMY_TYPES.length];
+  ctx.fillStyle = type.color + 'aa';
+  ctx.textAlign = 'left';
+  ctx.fillText(type.name, 8, H - 45);
+}
+
+// ─── TOQUE MOBILE ─────────────────────────────────────────────────────────────
+let touchStartX = null;
+canvas.addEventListener('touchstart', e => {
+  touchStartX = e.touches[0].clientX;
+  if (AC.state === 'suspended') AC.resume();
+  if (gameRunning && !levelTransition && shootCooldown <= 0) shoot();
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  if (touchStartX !== null) {
+    const dx = e.touches[0].clientX - touchStartX;
+    player.x += dx * 0.8;
+    player.x = Math.max(0, Math.min(W - 30, player.x));
+    touchStartX = e.touches[0].clientX;
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchend', () => { touchStartX = null; });
+</script>
+</body>
+</html>

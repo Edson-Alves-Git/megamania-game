@@ -1,0 +1,24 @@
+# Arquivos Temporários de Escritório
+~$*.docx
+*.tmp
+
+# Arquivos de Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+npm-debug.log*
+
+# Variáveis de Ambiente (Prevenção)
+.env
+.env.local
+.env.sample
+.env.example
+
+# Pastas de dependências (caso adicione futuramente)
+node_modules/
+dist/
+build/
+.cache/
